@@ -1,0 +1,13 @@
+{
+  "name": "kmj-login-remote-bot",
+  "version": "5.0.0",
+  "description": "KMJ Login Remote Control Bot - voice welcome, online key system, app lock, force update",
+  "private": true,
+  "main": "api/bot.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node api/bot.js"
+  }
+}
