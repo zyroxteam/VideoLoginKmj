@@ -1,5 +1,6 @@
-// KMJ LOGIN REMOTE CONTROL BOT v5 - Full English
-// Voice welcome + online key system + app lock + force update
+// KMJ LOGIN REMOTE CONTROL BOT v6 - Full English
+// ONLINE KEY ONLY - no offline password. Keys are generated for a Device ID.
+// Voice welcome + app lock + force update. Everything controlled from Telegram.
 // Token only, no database. Env: BOT_TOKEN, OWNER_ID
 // Config + keys are stored in a pinned JSON document in the owner-bot chat.
 // App config:  https://YOUR-APP.vercel.app/api/bot?config=1
@@ -11,8 +12,6 @@ const OWNER = String(process.env.OWNER_ID || "");
 const API = `https://api.telegram.org/bot${TOKEN}`;
 
 const DEFAULTS = {
-  password: "KMJ2027",
-  auth_mode: "password", // "password" or "key"
   video_url: "https://www.image2url.com/r2/default/videos/1798515815387-15e93261-10d9-4ff8-86e2-f09b281e5390.mp4",
   logo_url: "https://i.ibb.co/9mLPr6fh/1792885282299.png",
   announcement: "",
@@ -29,7 +28,8 @@ const DEFAULTS = {
   update_text: "A new version is available. Please update the app.",
   latest_version: 0,
   keys: {}, // { "KMJ-XXXX-XXXX": { expiry, device, banned, created } }
-  _awaiting: ""
+  _awaiting: "",
+  _temp_device: ""
 };
 
 let cache = { at: 0, config: null, pinnedId: null };
@@ -100,6 +100,9 @@ async function saveConfig(config) {
 function publicConfig(config) {
   const pub = { ...config };
   delete pub._awaiting;
+  delete pub._temp_device;
+  delete pub.password;   // old offline password system removed
+  delete pub.auth_mode;
   delete pub.keys; // keys never leave the server
   return pub;
 }
@@ -114,9 +117,7 @@ function menu(c) {
   const on = (v) => (v ? "ON" : "OFF");
   return {
     inline_keyboard: [
-      [{ text: "🔑 Change Password", callback_data: "set:password" },
-       { text: `🔐 Mode: ${c.auth_mode === "key" ? "KEY" : "PASSWORD"}`, callback_data: "toggle_mode" }],
-      [{ text: "➕ Generate Key", callback_data: "genkey" },
+      [{ text: "➕ Generate Key (Device ID)", callback_data: "genkey" },
        { text: "📋 List Keys", callback_data: "listkeys" }],
       [{ text: "🚫 Ban / Unban Key", callback_data: "set:_ban" },
        { text: "🗑 Delete Key", callback_data: "set:_del" }],
@@ -142,7 +143,6 @@ function menu(c) {
 }
 
 const PROMPTS = {
-  password: "🔑 Send the new password:",
   video_url: "🎬 Send the new direct MP4 video URL (https://...mp4):",
   logo_url: "🖼 Send the new logo image URL (https://...png):",
   announcement: "📢 Send the announcement text (send 'off' to disable):",
@@ -153,7 +153,8 @@ const PROMPTS = {
   update_url: "🔗 Send the update download URL:",
   update_text: "🔄 Send the force update message text:",
   latest_version: "🔢 Send the latest versionCode number (example: 5):",
-  _genkey: "➕ How many days should the new key work? Send a number (example: 30):",
+  _genkey: "➕ Send the user's Device ID (shown on the login page, example: KMJ-AB12-CD34):",
+  _genkey_days: "📅 How many days should this key work? Send a number (example: 30):",
   _ban: "🚫 Send the key to ban / unban (example: KMJ-ABCD-1234):",
   _del: "🗑 Send the key to delete permanently:",
   _reset: "📱 Send the key whose device should be reset:"
@@ -163,9 +164,9 @@ async function sendMenu(chatId, config, note) {
   await tg("sendMessage", {
     chat_id: chatId,
     text: (note ? note + "\n\n" : "") +
-      "😈 <b>KMJ LOGIN REMOTE CONTROL v5</b>\n" +
+      "😈 <b>KMJ LOGIN REMOTE CONTROL v6</b>\n" +
       "Everything you change here updates in the app instantly.\n\n" +
-      `🔐 Mode: <b>${config.auth_mode.toUpperCase()}</b> | Password: <code>${config.password}</code>\n` +
+      `🔑 Online Key System: <b>ACTIVE</b> (no offline password)\n` +
       `🔑 Keys: ${Object.keys(config.keys || {}).length} | 🔒 Lock: ${config.locked ? "ON" : "OFF"} | ` +
       `🔄 Force Update: ${config.force_update ? "ON" : "OFF"} (v${config.latest_version})`,
     parse_mode: "HTML",
@@ -204,17 +205,13 @@ async function handleUpdate(update) {
       config._awaiting = "_genkey";
       await saveConfig(config);
       await tg("sendMessage", { chat_id: OWNER, text: PROMPTS._genkey });
-    } else if (data === "toggle_mode") {
-      config.auth_mode = config.auth_mode === "key" ? "password" : "key";
-      await saveConfig(config);
-      await sendMenu(OWNER, config, `✅ Auth mode is now <b>${config.auth_mode.toUpperCase()}</b>.`);
     } else if (data === "listkeys") {
       const keys = Object.entries(config.keys || {});
       const text = keys.length === 0 ? "🔑 No keys yet. Tap Generate Key." :
         "🔑 <b>All Keys</b>\n" + keys.map(([k, r]) =>
           `<code>${k}</code> | ${r.banned ? "🚫 BANNED" : "✅ Active"} | ` +
           `Expires: ${r.expiry ? new Date(r.expiry).toISOString().slice(0, 10) : "Never"} | ` +
-          `Device: ${r.device ? "Bound" : "Free"}`).join("\n");
+          `Device: ${r.device || "Not set"}`).join("\n");
       await tg("sendMessage", { chat_id: OWNER, text, parse_mode: "HTML", reply_markup: menu(config) });
     } else if (data.startsWith("set:")) {
       config._awaiting = data.slice(4);
@@ -256,16 +253,41 @@ async function handleUpdate(update) {
     config._awaiting = "";
 
     if (field === "_genkey") {
+      const deviceId = text.toUpperCase().trim();
+      if (!/^KMJ-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(deviceId)) {
+        config._awaiting = "_genkey";
+        await saveConfig(config);
+        await tg("sendMessage", { chat_id: OWNER, text: "❌ Wrong Device ID format. It looks like KMJ-AB12-CD34 (shown on the user's login page). Send it again:" });
+        return;
+      }
+      config._temp_device = deviceId;
+      config._awaiting = "_genkey_days";
+      await saveConfig(config);
+      await tg("sendMessage", { chat_id: OWNER, text: `📱 Device ID: <code>${deviceId}</code>\n` + PROMPTS._genkey_days, parse_mode: "HTML" });
+      return;
+    }
+    if (field === "_genkey_days") {
       const days = parseInt(text, 10);
       if (!days || days <= 0) {
+        config._awaiting = "_genkey_days";
+        await saveConfig(config);
         await tg("sendMessage", { chat_id: OWNER, text: "❌ Send a valid number of days, example: 30" });
         return;
       }
       let key = makeKey();
       while (config.keys[key]) key = makeKey();
-      config.keys[key] = { expiry: Date.now() + days * 86400000, device: "", banned: false, created: Date.now() };
+      config.keys[key] = {
+        expiry: Date.now() + days * 86400000,
+        device: config._temp_device || "",
+        banned: false,
+        created: Date.now()
+      };
+      const deviceId = config._temp_device;
+      config._temp_device = "";
       await saveConfig(config);
-      await sendMenu(OWNER, config, `✅ New key created (${days} days):\n<code>${key}</code>\nTap the key to copy it.`);
+      await sendMenu(OWNER, config,
+        `✅ Key created for Device ID <code>${deviceId}</code> (${days} days):\n<code>${key}</code>\n` +
+        "This key works ONLY on that device. Fake keys never work.");
       return;
     }
     if (field === "_ban" || field === "_del" || field === "_reset") {
@@ -336,7 +358,7 @@ module.exports = async (req, res) => {
       await handleUpdate(req.body || {});
       return res.status(200).send("ok");
     }
-    return res.status(200).send("KMJ LOGIN REMOTE BOT v5 - running 😈");
+    return res.status(200).send("KMJ LOGIN REMOTE BOT v6 - running 😈");
   } catch (e) {
     return res.status(200).send("ok");
   }
