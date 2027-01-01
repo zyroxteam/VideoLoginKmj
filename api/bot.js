@@ -1,4 +1,4 @@
-// KMJ LOGIN REMOTE CONTROL BOT v6 - Full English
+// KMJ LOGIN REMOTE CONTROL BOT v7 - Full English
 // ONLINE KEY ONLY - no offline password. Keys are generated for a Device ID.
 // Voice welcome + app lock + force update. Everything controlled from Telegram.
 // Token only, no database. Env: BOT_TOKEN, OWNER_ID
@@ -27,6 +27,7 @@ const DEFAULTS = {
   update_url: "",
   update_text: "A new version is available. Please update the app.",
   latest_version: 0,
+  channel_url: "https://t.me/Kmjtrick",
   keys: {}, // { "KMJ-XXXX-XXXX": { expiry, device, banned, created } }
   _awaiting: "",
   _temp_device: ""
@@ -137,7 +138,8 @@ function menu(c) {
        { text: "🔗 Update URL", callback_data: "set:update_url" }],
       [{ text: "✏️ Update Text", callback_data: "set:update_text" },
        { text: `🔢 Latest Version: ${c.latest_version}`, callback_data: "set:latest_version" }],
-      [{ text: "📊 Show Full Config", callback_data: "show" }]
+      [{ text: "📢 Channel URL (Get Access)", callback_data: "set:channel_url" },
+       { text: "📊 Show Full Config", callback_data: "show" }]
     ]
   };
 }
@@ -151,6 +153,7 @@ const PROMPTS = {
   lock_text: "🔒 Send the app lock screen text:",
   maintenance_text: "🛠 Send the maintenance screen text:",
   update_url: "🔗 Send the update download URL:",
+  channel_url: "📢 Send your Telegram channel link (example: https://t.me/Kmjtrick):",
   update_text: "🔄 Send the force update message text:",
   latest_version: "🔢 Send the latest versionCode number (example: 5):",
   _genkey: "➕ Send the user's Device ID (shown on the login page, example: KMJ-AB12-CD34):",
@@ -164,7 +167,7 @@ async function sendMenu(chatId, config, note) {
   await tg("sendMessage", {
     chat_id: chatId,
     text: (note ? note + "\n\n" : "") +
-      "😈 <b>KMJ LOGIN REMOTE CONTROL v6</b>\n" +
+      "😈 <b>KMJ LOGIN REMOTE CONTROL v7</b>\n" +
       "Everything you change here updates in the app instantly.\n\n" +
       `🔑 Online Key System: <b>ACTIVE</b> (no offline password)\n` +
       `🔑 Keys: ${Object.keys(config.keys || {}).length} | 🔒 Lock: ${config.locked ? "ON" : "OFF"} | ` +
@@ -304,7 +307,7 @@ async function handleUpdate(update) {
       await sendMenu(OWNER, config, `✅ Done for key <code>${key}</code>.`);
       return;
     }
-    if ((field === "video_url" || field === "logo_url" || field === "update_url") && !/^https?:\/\//i.test(text)) {
+    if ((field === "video_url" || field === "logo_url" || field === "update_url" || field === "channel_url") && !/^https?:\/\//i.test(text)) {
       config._awaiting = field;
       await saveConfig(config);
       await tg("sendMessage", { chat_id: OWNER, text: "❌ That is not a valid URL. Send a link starting with https://" });
@@ -358,7 +361,7 @@ module.exports = async (req, res) => {
       await handleUpdate(req.body || {});
       return res.status(200).send("ok");
     }
-    return res.status(200).send("KMJ LOGIN REMOTE BOT v6 - running 😈");
+    return res.status(200).send("KMJ LOGIN REMOTE BOT v7 - running 😈");
   } catch (e) {
     return res.status(200).send("ok");
   }
